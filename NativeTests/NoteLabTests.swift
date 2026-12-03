@@ -64,7 +64,8 @@ final class NoteLabTests: XCTestCase {
             if ready { break }; try await Task.sleep(nanoseconds: 100_000_000)
         }
         XCTAssertTrue(ready)
-        XCTAssertEqual((try? await editor.web.evaluateJavaScript("document.querySelectorAll('#tools button').length")) as? Int ?? 0, 17)
+        let buttonCount = (try? await editor.web.evaluateJavaScript("document.querySelectorAll('#tools button').length")) as? Int ?? 0
+        XCTAssertEqual(buttonCount, 17)
     }
 }
 
