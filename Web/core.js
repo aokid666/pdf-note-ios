@@ -18,6 +18,10 @@ export const visibleHeight=p=>parts(p).reduce((n,s)=>n+s.height,0);
 export const partAt=(p,y)=>parts(p).find(s=>y>=s.y&&y<=s.y+s.height);
 export function canonical(p,y){const s=partAt(p,y);return s?s.canonical+(s.kind==='fold'?0:y-s.y):Math.max(0,Math.min(y,height(p)));}
 export function visible(p,y){const s=parts(p).find(s=>y>=s.canonical&&y<=s.canonical+(s.kind==='fold'?0:s.height));return s?s.y+y-s.canonical:-1;}
+// Text positions come from PDFKit, in the original PDF's top-left coordinate system.
+export function visibleText(p,characters){return characters.map(c=>({...c,x:c.x+p.left,y:rawY(p,c.y)})).filter(c=>{const y=visible(p,c.y),bottom=visible(p,c.y+c.h-.01);return y>=0&&bottom>=0&&Math.abs(bottom-y-c.h)<1;});}
+export function textInRect(p,characters,r){const tap=r.w<4&&r.h<4;return visibleText(p,characters).filter(c=>{const y=visible(p,c.y);return tap?r.x>=c.x&&r.x<=c.x+c.w&&r.y>=y&&r.y<=y+c.h:c.x<r.x+r.w&&c.x+c.w>r.x&&y<r.y+r.h&&y+c.h>r.y;});}
+export function textMatches(p,characters,query){const chars=visibleText(p,characters),text=chars.map(c=>c.text).join(''),out=[];let at=0;while(query&&(at=text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase(),at))>=0){let offset=0;const boxes=chars.filter(c=>{const hit=offset<at+query.length&&offset+c.text.length>at;offset+=c.text.length;return hit;});if(boxes.length)out.push({text:text.slice(Math.max(0,at-12),at+query.length+24),boxes});at+=query.length;}return out;}
 function mapObjects(p,fn){for(const ink of p.inks)for(const pt of ink.points)pt[1]=fn(pt[1]);for(const t of p.texts)t.y=fn(t.y);for(const e of p.excerpts)e.y=fn(e.y);for(const a of p.anchors){const bottom=fn(a.y+a.h);a.y=fn(a.y);a.h=Math.max(1,bottom-a.y);}for(const f of p.folds){const a=fn(f.start),b=fn(f.end);f.start=Math.min(a,b);f.end=Math.max(a,b);}}
 export function insertGap(p,raw,h){const g={id:id(),at:Math.max(0,Math.min(p.h,raw)),height:Math.max(12,Math.min(5000,h)),collapsed:false,border:true,exportBorder:true,color:0xff8297a0,borderWidth:.7};const at=rawY(p,g.at);mapObjects(p,y=>y>=at?y+g.height:y);p.gaps.push(g);p.gaps.sort((a,b)=>a.at-b.at);return g;}
 export function placeGap(p,g,raw,h){const start=gapStart(p,g),end=start+g.height,old=g.height;p.gaps=p.gaps.filter(x=>x.id!==g.id);g.at=Math.max(0,Math.min(p.h,raw));g.height=Math.max(12,Math.min(5000,h));const at=rawY(p,g.at);mapObjects(p,y=>{if(y>=start&&y<end)return at+y-start;const base=y>=end?y-old:y;return base>=at?base+g.height:base;});p.gaps.push(g);p.gaps.sort((a,b)=>a.at-b.at);}
@@ -37,3 +41,4 @@ export class Links {
  endpoints(group){return this.docs.flatMap(doc=>doc.pages.flatMap((p,page)=>p.excerpts.filter(e=>e.group===group).map(excerpt=>({doc,page,excerpt}))));}
  target(e){if(!e.live)return null;const source=this.source(e.group);return source?{...source,excerpt:e,x:x=>source.anchor.x+(x-e.x)*source.anchor.w/e.w,y:y=>source.anchor.y+(y-e.y)*source.anchor.h/e.h}:null;}
 }
+

@@ -64,6 +64,16 @@ final class NoteLabTests: XCTestCase {
             c.beginPage(); ("Selectable PDF text" as NSString).draw(at: CGPoint(x: 30, y: 80), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
         }
         let store = NoteStore(root: folder.appendingPathComponent("notes")); _ = try store.importFile(pdfURL)
+        let importedDocs = try XCTUnwrap(try store.load()["docs"] as? [[String: Any]])
+        let sourceID = try XCTUnwrap(importedDocs[0]["id"] as? String)
+        let chars = try store.pageText(["id": sourceID, "page": 0])
+        XCTAssertTrue(chars.compactMap { $0["text"] as? String }.joined().contains("Selectable PDF text"))
+        let output = try PDFOutput(title: "vector")
+        let clear = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { _ in }
+        try output.append(["width": 595.0,"height": 842.0,"sourcePage": 0,"sourceWidth": 595.0,"sourceHeight": 842.0,"data": clear.pngData()!.base64EncodedString()],source: pdfURL)
+        output.finish()
+        XCTAssertTrue(PDFDocument(url: output.url)?.string?.contains("Selectable PDF text") == true)
+        try? FileManager.default.removeItem(at: output.url.deletingLastPathComponent())
         let editor = EditorController(store: store), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         window.rootViewController = editor; window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -72,7 +82,8 @@ final class NoteLabTests: XCTestCase {
             if (try? await editor.web.evaluateJavaScript("window.NoteApp?.ready === true")) as? Bool == true { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        let result = try await editor.web.callAsyncJavaScript(#"""
+        let script = #"""
+            (async()=>{try{
             const a=window.NoteApp;
             const errors=[];a.toast=message=>errors.push(String(message));
             await a.native('render',{id:a.docs[0].id,page:0});
@@ -94,7 +105,16 @@ final class NoteLabTests: XCTestCase {
             await a.native('save',{docs:a.docs,groups:a.groups});
             const saved=await a.native('load');
             return {inks,gaps,groupType:typeof group,asset:asset.startsWith('data:image/png;base64,'),saved:saved.docs[0].pages[0].inks.length,errors};
-            """#, arguments: [:], in: nil, contentWorld: .page)
+            }catch(e){return {fatal:String(e),stack:e.stack};}})().then(r=>window.bridgeResult=r);true
+            """#
+        _ = try await editor.web.evaluateJavaScript(script)
+        var result: Any?
+        let finish = Date().addingTimeInterval(20)
+        while Date() < finish {
+            result = try? await editor.web.evaluateJavaScript("window.bridgeResult || null")
+            if result is [String: Any] { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
         let info = try XCTUnwrap(result as? [String: Any]); print("REAL_BRIDGE_RESULT",info)
         XCTAssertEqual(info["inks"] as? Int, 1)
         XCTAssertEqual(info["gaps"] as? Int, 1)
@@ -113,7 +133,7 @@ final class NoteLabTests: XCTestCase {
         }
         XCTAssertTrue(ready)
         let buttonCount = (try? await editor.web.evaluateJavaScript("document.querySelectorAll('#tools button').length")) as? Int ?? 0
-        XCTAssertEqual(buttonCount, 17)
+        XCTAssertEqual(buttonCount, 19)
     }
 }
 

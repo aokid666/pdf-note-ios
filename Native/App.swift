@@ -57,6 +57,7 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let action = body["action"] as? String else { replyHandler(nil, "无效调用"); return }
         let args = body["args"] as? [String: Any] ?? [:]
+        if action == "copyText" { UIPasteboard.general.string = args["text"] as? String ?? ""; replyHandler(true, nil); return }
         if action == "import" {
             guard pickerReply == nil else { replyHandler(nil, "文件选择器已打开"); return }
             pickerReply = replyHandler
@@ -67,7 +68,10 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
             do {
                 if action == "beginPDF" { let token = UUID().uuidString; pdfWriters[token] = try PDFOutput(title: args["title"] as? String ?? "笔记"); replyHandler(token, nil); return }
                 let token = args["token"] as? String ?? ""; guard let writer = pdfWriters[token] else { throw NoteError(message: "导出会话不存在") }
-                if action == "appendPDF" { try writer.append(args); replyHandler(true, nil) }
+                if action == "appendPDF" {
+                    let source = try (args["sourceID"] as? String).map { try store.document($0).appendingPathComponent("document.pdf") }
+                    try writer.append(args, source: source); replyHandler(true, nil)
+                }
                 else { pdfWriters.removeValue(forKey: token); if action == "finishPDF" { writer.finish(); share(writer.url); replyHandler(true, nil) } else { writer.cancel(); replyHandler(true, nil) } }
             } catch { replyHandler(nil, error.localizedDescription) }; return
         }
@@ -79,6 +83,7 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
                 case "load": result = try store.load()
                 case "save": try store.save(args)
                 case "render": result = try store.render(args)
+                case "pageText": result = try store.pageText(args)
                 case "asset": result = try store.asset(args)
                 case "writeAsset": try store.writeAsset(args)
                 case "exportBundle":
@@ -114,13 +119,24 @@ final class PDFOutput {
         guard let consumer = CGDataConsumer(url: url as CFURL), let context = CGContext(consumer: consumer, mediaBox: nil, nil) else { throw NoteError(message: "无法创建 PDF") }
         self.context = context
     }
-    func append(_ args: [String: Any]) throws {
+    func append(_ args: [String: Any], source: URL? = nil) throws {
         guard let context, let w = args["width"] as? Double, let h = args["height"] as? Double, let string = args["data"] as? String else { throw NoteError(message: "无效导出页面") }
         try require(w.isFinite && h.isFinite && w > 0 && h > 0, "无效导出尺寸")
         guard let data = Data(base64Encoded: String(string.split(separator: ",", maxSplits: 1).last ?? "")), let image = UIImage(data: data)?.cgImage else { throw NoteError(message: "无效导出图像") }
         var box = CGRect(x: 0, y: 0, width: w, height: h)
         let mediaBox = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
         context.beginPDFPage([kCGPDFContextMediaBox as String: mediaBox] as CFDictionary)
+        if let source {
+            guard let index = args["sourcePage"] as? Int, let pdf = CGPDFDocument(source as CFURL), let page = pdf.page(at: index+1),
+                  let sw = args["sourceWidth"] as? Double, let sh = args["sourceHeight"] as? Double else { context.endPDFPage(); throw NoteError(message: "无法导出原 PDF 页面") }
+            let left = args["left"] as? Double ?? 0, top = args["top"] as? Double ?? 0
+            context.setFillColor(UIColor.white.cgColor); context.fill(box)
+            context.saveGState()
+            let target = CGRect(x: left, y: h-top-sh, width: sw, height: sh)
+            context.clip(to: target)
+            context.concatenate(page.getDrawingTransform(.cropBox, rect: target, rotate: 0, preserveAspectRatio: true))
+            context.drawPDFPage(page); context.restoreGState()
+        }
         context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h)); context.endPDFPage(); pages += 1
     }
     func finish() { context?.closePDF(); context = nil }
@@ -152,6 +168,20 @@ final class NoteStore {
         guard let data = image.pngData() else { throw NoteError(message: "PDF 图像编码失败") }; return "data:image/png;base64," + data.base64EncodedString()
     }
     func asset(_ args: [String: Any]) throws -> String { guard let id = args["id"] as? String else { throw NoteError(message: "缺少图像标识") }; return "data:image/png;base64," + (try Data(contentsOf: image(id))).base64EncodedString() }
+    func pageText(_ args: [String: Any]) throws -> [[String: Any]] {
+        guard let id = args["id"] as? String, let index = args["page"] as? Int,
+              let pdf = PDFDocument(url: try document(id).appendingPathComponent("document.pdf")),
+              let page = pdf.page(at: index), let ref = page.pageRef, let string = page.string else { return [] }
+        let bounds = page.bounds(for: .cropBox), text = string as NSString
+        let transform = ref.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: bounds.size), rotate: 0, preserveAspectRatio: true)
+        var result = [[String: Any]]()
+        for i in 0..<min(page.numberOfCharacters, text.length) {
+            let r = page.characterBounds(at: i).applying(transform)
+            if r.isNull || r.isInfinite || r.width <= 0 || r.height <= 0 { continue }
+            result.append(["text": text.substring(with: NSRange(location: i, length: 1)), "x": r.minX, "y": bounds.height-r.maxY, "w": r.width, "h": r.height])
+        }
+        return result
+    }
     func writeAsset(_ args: [String: Any]) throws { guard let id = args["id"] as? String, let encoded = args["data"] as? String, let data = Data(base64Encoded: String(encoded.split(separator: ",", maxSplits: 1).last ?? "")), data.count < 32_000_000, UIImage(data: data) != nil else { throw NoteError(message: "无效摘录图像") }; let url = try image(id); try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true); try data.write(to: url, options: .atomic) }
     func blankPage(_ size: CGSize) -> [String: Any] { ["w": size.width, "h": size.height, "left": 0, "right": 0, "top": 0, "bottom": 0, "paper": 1, "paperColor": 0xffd2dfe4 as UInt32, "spacing": 18, "paperWidth": 0.45, "gaps": [], "folds": [], "inks": [], "texts": [], "anchors": [], "excerpts": []] }
     func importFile(_ url: URL) throws -> [String: Any] {
