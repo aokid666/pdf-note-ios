@@ -12,10 +12,15 @@ SIMULATOR_ID="$(xcrun simctl list devices available -j | python3 -c 'import json
 test -n "$SIMULATOR_ID" || { echo '没有可用 iPad 模拟器，请安装 iOS Simulator runtime。'; exit 1; }
 xcodebuild -project NoteLab.xcodeproj -scheme NoteLab -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build -resultBundlePath build/NativeTests.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test
 xcodebuild -project NoteLab.xcodeproj -scheme NoteLab -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-CONTAINER="$(xcrun simctl get_app_container "$SIMULATOR_ID" io.github.pdfnotelab.ios data)"
-if test -d "$CONTAINER/Documents/ExportQA"; then
-  cp -R "$CONTAINER/Documents/ExportQA" build/native-export-qa
-fi
+# Test devices may be shut down by Xcode after XCTest. Copy the generated
+# samples from their data directories; packaging does not require booting iOS.
+SIMULATOR_DATA="$HOME/Library/Developer/CoreSimulator/Devices/$SIMULATOR_ID/data/Containers/Data/Application"
+for QA_CANDIDATE in "$SIMULATOR_DATA"/*/Documents/ExportQA; do
+  if test -d "$QA_CANDIDATE"; then
+    cp -R "$QA_CANDIDATE" build/native-export-qa
+    break
+  fi
+done
 mkdir -p build/ipa/Payload
 cp -R build/Build/Products/Release-iphoneos/NoteLab.app build/ipa/Payload/
 cd build/ipa
