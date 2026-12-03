@@ -90,9 +90,9 @@ final class NoteLabTests: XCTestCase {
             await a.native('render',{id:a.docs[0].id,page:0});
             a.active.fit();await new Promise(r=>setTimeout(r,150));
             const gesture=(tool,type,y)=>{
-                a.setTool(tool);const p=a.active,n=p.sheets.children[0],r=n.getBoundingClientRect(),z=p.zoom;
+                a.setTool(tool);const p=a.active,n=p.sheets.children[0],r=n.getBoundingClientRect(),v=p.viewport.getBoundingClientRect(),z=p.zoom;const start=Math.max(50,Math.min(y,(v.bottom-r.top)/z-60));window.bridgeTrace.viewport=v.toJSON();
                 for(const [event,x,dy] of [['pointerdown',80,0],['pointermove',120,40],['pointerup',120,40]]){
-                    const px=r.left+x*z,py=r.top+(y+dy)*z;
+                    const px=r.left+x*z,py=r.top+(start+dy)*z;
                     document.elementFromPoint(px,py).dispatchEvent(new PointerEvent(event,{bubbles:true,cancelable:true,pointerId:1,pointerType:type,clientX:px,clientY:py,buttons:event==='pointerup'?0:1,pressure:.7}));
                 }
             };
@@ -100,7 +100,7 @@ final class NoteLabTests: XCTestCase {
             const inks=a.active.page.inks.length;await new Promise(r=>setTimeout(r,550));
             gesture('留白','touch',250);await new Promise(r=>setTimeout(r,60));
             const gaps=a.active.page.gaps.length;window.bridgeTrace.after=JSON.stringify(a.active.page);window.bridgeTrace.zoom=a.active.zoom;window.bridgeTrace.rect=a.active.sheets.children[0].getBoundingClientRect().toJSON();
-            await a.capture(a.active,{x:30,y:50,w:220,h:100,page:0});
+            await a.capture(a.active,{x:30,y:5,w:220,h:20,page:0});
             const group=a.clipboard;
             const asset=await a.native('asset',{id:group});
             await a.native('save',{docs:a.docs,groups:a.groups});
