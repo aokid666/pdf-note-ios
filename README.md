@@ -2,19 +2,25 @@
 
 目标：对齐 Android 0.4 已有功能，优先 iPad / Apple Pencil，兼容 iPhone；最低 iOS / iPadOS 17。
 
-**当前是源码工程，不是已验收的 iOS 安装包。** Windows 宿主已通过 10 项通用模型测试和 13 项界面场景检查。Swift/UIKit/PDFKit/WebKit 尚未经过 Xcode 编译、iOS 模拟器及真机验证，不能据此承诺已经与安卓版等价。项目中的原生 XCTest 是待运行测试，不计入通过数量。
+**已生成可重新签名的 iOS 0.1 预览版 IPA，尚未完成真机验收。** 已通过 10 项通用模型测试、13 项 Windows 宿主界面场景和 4 项 iPad 模拟器原生测试；arm64 设备版编译成功。模拟器测试覆盖 A4 导出尺寸、本地 WKWebView 编辑器启动、真实 PDF 导入渲染及关联笔记包往返、文件标识校验。Apple Pencil、触控和大文档性能仍待真机验证，不能据此承诺已经与安卓版完全等价。
+
+构建记录：[GitHub Actions 第 3 轮成功构建](https://github.com/aokid666/pdf-note-ios/actions/runs/47096174628)。产物对应提交 `d5161d516705a7c8026eaed391a1af1891039e86`。
 
 ## 编译与签名分别做什么
 
 你已有的工具可用于给生成后的 IPA 签名及每 7 天续签。该工具不能代替 Xcode 把源码编译为 iOS App。本工程准备了 macOS 云端构建流程，成功后产出 `NoteLab-unsigned.ipa`，再交给你的工具签名。
 
-目前没有上传任何源码到远端，也没有请求 Apple ID、签名证书或密钥。笔记、PDF、个人配置不会包含在上传的项目中。
+经用户授权，应用源码已发布到 [aokid666/pdf-note-ios](https://github.com/aokid666/pdf-note-ios)，并已运行 macOS 构建。没有请求 Apple ID、签名证书或密钥；用户笔记、PDF、个人配置未包含在公开项目中。
+
+下载 [NoteLab-unsigned-ipa 构建产物](https://github.com/aokid666/pdf-note-ios/actions/runs/47096174628/artifacts/15713363423)，解压 ZIP 后把里面的 `NoteLab-unsigned.ipa` 导入你已有的签名工具，签名并安装。最低 iOS / iPadOS 17，支持 arm64；未签名 IPA 不能直接点开安装。续签按你的工具流程操作，尽量保留同一应用标识。重要笔记请定期导出可编辑笔记包。
+
+IPA SHA-256：`e08e0188a7946b7c6e59bc6fc1a05fbbd6ce110c8e0c53e026668bd90c770d4a`。
 
 ## 已编写的功能与验收状态
 
 | Android 0.4 基线 | iOS 工程实现 | 目前的验证 |
 |---|---|---|
-| PDF 打开、页码、缩放、惯性滚动 | PDFKit 原生渲染桥接；可滚动编辑画布 | 原生 PDF 引擎和触控惯性待 iOS 验收 |
+| PDF 打开、页码、缩放、惯性滚动 | PDFKit 原生渲染桥接；可滚动编辑画布 | 原生 PDF 导入及渲染测试通过；触控惯性待真机验收 |
 | 压力笔、高亮、整笔擦除、文字 | Canvas 对象与压力记录、原生事件桥接容器 | 宿主合成笔事件、实时引用擦除通过；Apple Pencil 真实事件待验收 |
 | 单指选择、框选、移动、删除及撤销 | 对象选择框、移动和删除操作、跨文档操作归属 | 模型/部分界面通过；iOS 指笔混合手势待验收 |
 | 四边拖动扩页，当前 / 全部 / 指定页 | 拖动缩略图四边及页码范围 | 坐标模型通过；iOS UI 待验收 |
@@ -22,7 +28,7 @@
 | 留白边框预览、颜色、粗细及导出显示 | 页面实时预览与取消恢复 | 已编写，原生端待验收 |
 | 方格 / 横线 / 空白、间距、深浅 | 与 Android 相同页面纸张属性 | 已编写，iOS 绘制待验收 |
 | 内容折叠及记忆 | 隐藏范围、右侧 + / −、删除折叠 | 模型和界面折叠通过 |
-| A4 上下 / 左右连续，纸张横向 / 纵向 | 来源条带连续排版，保留原页和对象身份 | 连续覆盖、方向切换、UI 页数通过；原生导出尺寸另有待运行 XCTest |
+| A4 上下 / 左右连续，纸张横向 / 纵向 | 来源条带连续排版，保留原页和对象身份 | 连续覆盖、方向切换、UI 页数通过；原生导出 A4 尺寸测试通过；分页画面待真机验收 |
 | 标签、文档库、双屏、拖动分隔线 | 共享工具栏、两屏独立文档与滚动 | 库搜索、标签/分屏宿主检查通过；iPhone / iPad 真机排版待验收 |
 | 缩略页、专注模式 | 纸张预览与工具栏收起 | 已编写，待原生验收 |
 | 区域摘录、留白 / 非留白放置 | 来源框选、拖到另一屏或复制后点目标 | 宿主框选/插入通过；iOS 实际拖动待验收 |
@@ -30,8 +36,8 @@
 | 来源数量、颜色、左右位置、防重叠 | 可配置标记及错开布局 | 已编写，待原生验收 |
 | 静态截图 / 实时双向笔迹 | 静态 PNG 或直接编辑来源对象 | 宿主实时书写、擦除通过；真机即时刷新待验收 |
 | 删除摘录时清理配套留白 | 删除与恢复合并为一次历史操作 | 宿主检查通过 |
-| 自动保存和 `.xapnote` 关联集合 | 原生原子保存、ZIPFoundation 导入导出、导入重分配 ID | 格式/坐标模型通过；原生 ZIP 往返未运行 |
-| 图像 PDF 导出选项 | 原生流式 PDF，扩展 / 留白 / 边框 / 当前纸张选项 | 已编写；PDFKit 独立读取测试待运行 |
+| 自动保存和 `.xapnote` 关联集合 | 原生原子保存、ZIPFoundation 导入导出、导入重分配 ID | 格式/坐标模型通过；原生关联 ZIP 往返与 ID 隔离测试通过；Android 两端交换待验收 |
+| 图像 PDF 导出选项 | 原生流式 PDF，扩展 / 留白 / 边框 / 当前纸张选项 | PDFKit 独立读取及 A4 尺寸测试通过；实际页面方向与内容排版待验收 |
 
 安卓版尚未完成的桌面 `.xopp` 互通、OCR、原 PDF 文字编辑/彻底清除/去水印、跨来源页折叠、三屏及更多分屏、完整反馈包，没有被列作本次 iOS 对齐基线。
 
@@ -49,7 +55,7 @@ bash build-ios.sh
 
 把本目录内容放到一个你授权的 GitHub 仓库**根目录**，保留隐藏目录 `.github`。在仓库 Actions 中运行 `iOS build`，成功后下载 `NoteLab-unsigned-ipa` 产物。
 
-本地已经准备了工作流，但尚未上传、运行或验证。GitHub macOS runner 和依赖下载是否可用、账号 Actions 权限和额度，都要在实际授权的仓库中确认。工作流不需要 Apple ID 或签名密钥。
+工作流已在授权仓库成功执行，使用 macOS 15、Xcode 16.4 和 iOS 18.5 iPad 模拟器。后续修改推送到 main 会重新执行，工作流不需要 Apple ID 或签名密钥。构建产物有保存期限，建议下载备份。
 
 ## 验证命令
 
@@ -63,7 +69,7 @@ node --check Web/editor.js
 
 ## 真机验收前不能跳过的步骤
 
-生成可签名 IPA、安装与冷启动；导入真实 PDF 与 Android 关联集合；Apple Pencil 压力/掌触/双指滚动；大文档反复滚动的内存占用；横竖屏与分屏位置；留白移动/调高/撤销；A4 所有方向；来源和引用两侧编辑擦除；静态冻结；关联缩略图；保存重开、导入 ID 隔离、PDF 导出尺寸/页序/画面及系统分享。
+已生成可重新签名的 IPA。仍需完成：签名安装与真机冷启动；导入真实 PDF 与 Android 关联集合；Apple Pencil 压力/掌触/双指滚动；大文档反复滚动的内存占用；横竖屏与分屏位置；留白移动/调高/撤销；A4 所有方向；来源和引用两侧编辑擦除；静态冻结；关联缩略图；保存重开、导入 ID 隔离、PDF 导出尺寸/页序/画面及系统分享。
 
 ## 工程说明
 
@@ -72,3 +78,4 @@ UIKit + PDFKit 处理 iOS 文件与 PDF，WKWebView 加载包内离线编辑器�
 GPL-2.0-or-later，见 LICENSE。ZIPFoundation 0.9.19 由 Swift Package Manager 下载，使用 MIT 协议并保留其资源/隐私清单。工程不包含签名私钥，也未打包用户 PDF 或 Notein 资产。
 
 实现依据：[Apple WKWebView 本地资源加载](https://developer.apple.com/documentation/webkit/wkwebview/loadfileurl(_:allowingreadaccessto:))、[ZIPFoundation 0.9.19](https://github.com/weichsel/ZIPFoundation/tree/0.9.19)、[XcodeGen 项目规范](https://github.com/yonaskolb/XcodeGen/blob/2.43.0/Docs/ProjectSpec.md)。
+
