@@ -124,6 +124,77 @@ final class NoteLabTests: XCTestCase {
         XCTAssertEqual(info["saved"] as? Int, 1)
         XCTAssertEqual(info["errors"] as? [String], [])
     }
+    func testBinaryExportValidationAndCancellation() throws {
+        let writer = try PDFFileExport(title: "test")
+        XCTAssertThrowsError(try writer.append("not base64!"))
+        try writer.append(Data("%PDF-test".utf8).base64EncodedString())
+        XCTAssertEqual(writer.count, 9)
+        writer.cancel()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: writer.url.path))
+    }
+    @MainActor func testVectorReflowExportThroughRealWASMAndNativeBridge() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = folder.appendingPathComponent("source.pdf")
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842)).writePDF(to: input) { c in
+            c.beginPage()
+            for (text,y) in [("VISIBLE_TOP",80.0),("氨基酸知识点",120.0),("SECRET_MIDDLE",350.0),("VISIBLE_BOTTOM",700.0)] {
+                (text as NSString).draw(at: CGPoint(x: 40, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            }
+            UIColor.red.setFill(); c.cgContext.fill(CGRect(x: 40, y: 170, width: 140, height: 35))
+        }
+        let store = NoteStore(root: folder.appendingPathComponent("notes")); _ = try store.importFile(input)
+        let editor = EditorController(store: store), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = editor; window.makeKeyAndVisible(); defer { window.isHidden = true }
+        let deadline = Date().addingTimeInterval(25)
+        while Date() < deadline {
+            if (try? await editor.web.evaluateJavaScript("window.NoteApp?.ready === true")) as? Bool == true { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        _ = try await editor.web.evaluateJavaScript(#"""
+            const d=NoteApp.docs[0],p=d.pages[0];
+            p.gaps.push({id:crypto.randomUUID(),at:250,height:400,collapsed:false,border:true,exportBorder:true,color:0xff8297a0,borderWidth:.7});
+            p.folds.push({id:crypto.randomUUID(),start:740,end:800,closed:true});
+            p.texts.push({id:crypto.randomUUID(),x:40,y:325,size:16,color:0xff174256,text:'留白中的中文笔记'});
+            p.inks.push({id:crypto.randomUUID(),width:3,color:0xff008040,points:[[40,370,.5],[180,390,1]]});
+            true;
+            """#)
+        let qa = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ExportQA")
+        try FileManager.default.createDirectory(at: qa, withIntermediateDirectories: true)
+        for flow in [1,2] { for landscape in [false,true] {
+            let script = "NoteApp.docs[0].flow=\(flow);NoteApp.docs[0].landscape=\(landscape);window.exportResult=null;NoteApp.makePDF(NoteApp.docs[0].id,{share:false}).then(r=>window.exportResult=r).catch(e=>window.exportResult={error:String(e),stack:e.stack});true"
+            _ = try await editor.web.evaluateJavaScript(script)
+            var result: [String: Any]?
+            let timeout = Date().addingTimeInterval(60)
+            while Date() < timeout {
+                result = (try? await editor.web.evaluateJavaScript("window.exportResult")) as? [String: Any]
+                if result != nil { break }; try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            let info = try XCTUnwrap(result); print("VECTOR_EXPORT_RESULT",flow,landscape,info)
+            XCTAssertNil(info["error"], String(describing: info))
+            XCTAssertEqual(info["rasterizedPages"] as? Int, 0)
+            let url = try XCTUnwrap(editor.lastExportURL), pdf = try XCTUnwrap(PDFDocument(url: url))
+            XCTAssertEqual(pdf.pageCount, 2)
+            let text = (pdf.string ?? "").filter { !$0.isWhitespace }
+            XCTAssertTrue(text.contains("VISIBLE_TOP"), text)
+            XCTAssertTrue(text.contains("VISIBLE_BOTTOM"), text)
+            XCTAssertTrue(text.contains("氨基酸知识点"), text)
+            XCTAssertTrue(text.contains("留白中的中文笔记"), text)
+            XCTAssertFalse(text.contains("SECRET_MIDDLE"), text)
+            let name = "a4-\(flow)-\(landscape)"
+            let exported = qa.appendingPathComponent(name + ".pdf")
+            if FileManager.default.fileExists(atPath: exported.path) { try FileManager.default.removeItem(at: exported) }
+            try FileManager.default.copyItem(at: url, to: exported)
+            for index in 0..<pdf.pageCount {
+                let page = try XCTUnwrap(pdf.page(at: index)), bounds = page.bounds(for: .mediaBox)
+                XCTAssertEqual(bounds.width, landscape ? 841.8898 : 595.2756, accuracy: 0.02)
+                XCTAssertEqual(bounds.height, landscape ? 595.2756 : 841.8898, accuracy: 0.02)
+                let image = page.thumbnail(of: CGSize(width: 600, height: 850), for: .mediaBox)
+                try image.pngData()?.write(to: qa.appendingPathComponent(name + "-\(index).png"))
+            }
+        } }
+    }
     @MainActor func testBundledEditorLoads() async throws {
         let editor = EditorController(); _ = editor.view
         let deadline = Date().addingTimeInterval(10)

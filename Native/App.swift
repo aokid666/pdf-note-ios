@@ -31,6 +31,8 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
     private var pendingURL: URL?
     private let worker = DispatchQueue(label: "io.pdfnotelab.ios.files", qos: .userInitiated)
     private var pdfWriters: [String: PDFOutput] = [:]
+    private var binaryWriters: [String: PDFFileExport] = [:] // accessed only on worker
+    var lastExportURL: URL?
     override func loadView() {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "native")
@@ -58,6 +60,29 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
         guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let action = body["action"] as? String else { replyHandler(nil, "无效调用"); return }
         let args = body["args"] as? [String: Any] ?? [:]
         if action == "copyText" { UIPasteboard.general.string = args["text"] as? String ?? ""; replyHandler(true, nil); return }
+        if ["beginPDFFile", "appendPDFBytes", "finishPDFFile", "cancelPDFFile"].contains(action) {
+            worker.async { [weak self] in
+                guard let self else { return }
+                do {
+                    if action == "beginPDFFile" {
+                        let token = UUID().uuidString
+                        binaryWriters[token] = try PDFFileExport(title: args["title"] as? String ?? "笔记")
+                        DispatchQueue.main.async { replyHandler(token, nil) }; return
+                    }
+                    guard let token = args["token"] as? String, let writer = binaryWriters[token] else { throw NoteError(message: "导出会话不存在") }
+                    if action == "appendPDFBytes" {
+                        try writer.append(args["data"] as? String ?? "")
+                        DispatchQueue.main.async { replyHandler(true, nil) }; return
+                    }
+                    binaryWriters.removeValue(forKey: token)
+                    if action == "cancelPDFFile" { writer.cancel(); DispatchQueue.main.async { replyHandler(true, nil) }; return }
+                    try writer.finish()
+                    guard let pdf = PDFDocument(url: writer.url), !pdf.isLocked, pdf.pageCount > 0 else { writer.cancel(); throw NoteError(message: "导出的 PDF 无法通过独立读取检查") }
+                    let pages = pdf.pageCount, bytes = writer.count
+                    DispatchQueue.main.async { self.lastExportURL = writer.url; if args["share"] as? Bool != false { self.share(writer.url) }; replyHandler(["pages": pages, "bytes": bytes], nil) }
+                } catch { DispatchQueue.main.async { replyHandler(nil, error.localizedDescription) } }
+            }; return
+        }
         if action == "import" {
             guard pickerReply == nil else { replyHandler(nil, "文件选择器已打开"); return }
             pickerReply = replyHandler
@@ -84,6 +109,14 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
                 case "save": try store.save(args)
                 case "render": result = try store.render(args)
                 case "pageText": result = try store.pageText(args)
+                case "readPDFBytes": result = try store.readPDFBytes(args)
+                case "pdfEngine":
+                    guard let folder = Bundle.main.url(forResource: "Web", withExtension: nil) else { throw NoteError(message: "缺少离线 PDF 引擎") }
+                    result = try Data(contentsOf: folder.appendingPathComponent("pdf-engine.wasm")).base64EncodedString()
+                case "license":
+                    guard let folder = Bundle.main.url(forResource: "Web", withExtension: nil) else { throw NoteError(message: "缺少许可证") }
+                    let name = ["AGPL": "AGPL-3.0.txt", "GPL": "GPL-2.0.txt", "ZIPFoundation": "ZIPFoundation-MIT.txt"][args["kind"] as? String ?? "AGPL"] ?? "AGPL-3.0.txt"
+                    result = try String(contentsOf: folder.appendingPathComponent("licenses/" + name), encoding: .utf8)
                 case "asset": result = try store.asset(args)
                 case "writeAsset": try store.writeAsset(args)
                 case "feedback":
@@ -111,6 +144,28 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
         sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.maxX - 40, y: view.safeAreaInsets.top + 40, width: 1, height: 1)
         present(sheet, animated: true)
     }
+}
+
+final class PDFFileExport {
+    let url: URL
+    private var handle: FileHandle?
+    private(set) var count = 0
+    init(title: String) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safe = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "\\", with: "-")
+        url = folder.appendingPathComponent(safe + "-笔记.pdf")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        handle = try FileHandle(forWritingTo: url)
+    }
+    func append(_ encoded: String) throws {
+        guard let handle, encoded.count <= 1_500_000, let data = Data(base64Encoded: encoded) else { throw NoteError(message: "无效 PDF 数据分段") }
+        try require(count + data.count <= 1_073_741_824, "导出文件超过容量限制")
+        try handle.write(contentsOf: data); count += data.count
+    }
+    func finish() throws { try handle?.synchronize(); try handle?.close(); handle = nil }
+    func cancel() { try? finish(); try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    deinit { try? handle?.close() }
 }
 
 final class PDFOutput {
@@ -161,6 +216,16 @@ final class NoteStore {
         guard let docs = args["docs"] as? [[String: Any]], let groups = args["groups"] as? [[String: Any]] else { throw NoteError(message: "无效笔记数据") }
         for doc in docs { guard let id = doc["id"] as? String else { throw NoteError(message: "缺少笔记标识") }; _ = try document(id) }
         try write(["docs": docs, "groups": groups], database)
+    }
+    func readPDFBytes(_ args: [String: Any]) throws -> [String: Any] {
+        guard let id = args["id"] as? String, let offset = args["offset"] as? Int, let length = args["length"] as? Int else { throw NoteError(message: "无效 PDF 读取请求") }
+        try require(offset >= 0 && length > 0 && length <= 524288, "无效 PDF 分段范围")
+        let url = try document(id).appendingPathComponent("document.pdf")
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        try require(size <= 268_435_456, "当前离线导出引擎支持单份源 PDF 不超过 256 MB")
+        let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset)); let bytes = try handle.read(upToCount: length) ?? Data()
+        return ["data": bytes.base64EncodedString(), "size": size]
     }
     func render(_ args: [String: Any]) throws -> String {
         guard let id = args["id"] as? String, let index = args["page"] as? Int else { throw NoteError(message: "无效页面请求") }

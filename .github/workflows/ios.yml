@@ -32,5 +32,7 @@ jobs:
           path: |
             build/Logs
             build/NativeTests.xcresult
+            build/native-export-qa
+            qa/pdf-export
           if-no-files-found: ignore
 

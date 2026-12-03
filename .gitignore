@@ -4,3 +4,10 @@ NoteLab.xcodeproj/
 *.mobileprovision
 *.p12
 *.ipa
+
+Dependencies/
+Web/pdf-engine.js
+Web/pdf-engine.wasm
+Web/licenses/
+Web/editor.js
+
