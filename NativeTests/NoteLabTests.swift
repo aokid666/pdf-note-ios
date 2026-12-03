@@ -144,6 +144,8 @@ final class NoteLabTests: XCTestCase {
             }
             UIColor.red.setFill(); c.cgContext.fill(CGRect(x: 40, y: 170, width: 140, height: 35))
         }
+        let sourcePDF = try XCTUnwrap(PDFDocument(url: input))
+        print("SOURCE_VECTOR_TEXT",sourcePDF.string ?? "")
         let store = NoteStore(root: folder.appendingPathComponent("notes")); _ = try store.importFile(input)
         let editor = EditorController(store: store), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         window.rootViewController = editor; window.makeKeyAndVisible(); defer { window.isHidden = true }
@@ -162,6 +164,7 @@ final class NoteLabTests: XCTestCase {
             """#)
         let qa = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ExportQA")
         try FileManager.default.createDirectory(at: qa, withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: input, to: qa.appendingPathComponent("source-input.pdf"))
         for flow in [1,2] { for landscape in [false,true] {
             let script = "NoteApp.docs[0].flow=\(flow);NoteApp.docs[0].landscape=\(landscape);window.exportResult=null;NoteApp.makePDF(NoteApp.docs[0].id,{share:false}).then(r=>window.exportResult=r).catch(e=>window.exportResult={error:String(e),stack:e.stack});true"
             _ = try await editor.web.evaluateJavaScript(script)
@@ -177,11 +180,17 @@ final class NoteLabTests: XCTestCase {
             let url = try XCTUnwrap(editor.lastExportURL), pdf = try XCTUnwrap(PDFDocument(url: url))
             XCTAssertEqual(pdf.pageCount, 2)
             let text = (pdf.string ?? "").filter { !$0.isWhitespace }
-            XCTAssertTrue(text.contains("VISIBLE_TOP"), text)
-            XCTAssertTrue(text.contains("VISIBLE_BOTTOM"), text)
+            let words = text.filter { $0.isLetter || $0.isNumber }
+            XCTAssertTrue(words.contains("VISIBLETOP"), text)
+            XCTAssertTrue(words.contains("VISIBLEBOTTOM"), text)
+            XCTAssertEqual(text.filter { $0 == "_" }.count, 2)
+            XCTAssertEqual(pdf.findString("TOP", withOptions: []).count, 1)
+            XCTAssertEqual(pdf.findString("BOTTOM", withOptions: []).count, 1)
+            XCTAssertEqual(pdf.findString("氨基酸知识点", withOptions: []).count, 1)
             XCTAssertTrue(text.contains("氨基酸知识点"), text)
             XCTAssertTrue(text.contains("留白中的中文笔记"), text)
-            XCTAssertFalse(text.contains("SECRET_MIDDLE"), text)
+            XCTAssertFalse(words.contains("SECRETMIDDLE"), text)
+            XCTAssertTrue(pdf.findString("SECRET", withOptions: []).isEmpty)
             let name = "a4-\(flow)-\(landscape)"
             let exported = qa.appendingPathComponent(name + ".pdf")
             if FileManager.default.fileExists(atPath: exported.path) { try FileManager.default.removeItem(at: exported) }
