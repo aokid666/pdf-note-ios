@@ -127,7 +127,7 @@ final class PDFOutput {
 
 final class NoteStore {
     let root: URL; let fm = FileManager.default
-    init() { root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NoteLab"); try? fm.createDirectory(at: root, withIntermediateDirectories: true) }
+    init(root location: URL? = nil) { root = location ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NoteLab"); try? fm.createDirectory(at: root, withIntermediateDirectories: true) }
     var database: URL { root.appendingPathComponent("workspace.json") }
     func json(_ url: URL) throws -> [String: Any] { try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:] }
     func write(_ value: Any, _ url: URL) throws { try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true); try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: url, options: .atomic) }
@@ -144,7 +144,7 @@ final class NoteStore {
         let url = try document(id).appendingPathComponent("document.pdf")
         guard let pdf = PDFDocument(url: url), index >= 0, index < pdf.pageCount, let page = pdf.page(at: index) else { throw NoteError(message: "无法读取 PDF 页面，可能已加密") }
         let bounds = page.bounds(for: .cropBox), desired = CGFloat(args["factor"] as? Double ?? 1.5)
-        let scale = min(max(.1, desired), sqrt(4_000_000 / max(1, bounds.width * bounds.height)), 8192 / max(bounds.width, bounds.height))
+        let scale = min(max(0.1, desired), sqrt(4_000_000 / max(1, bounds.width * bounds.height)), 8192 / max(bounds.width, bounds.height))
         let image = page.thumbnail(of: CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale)), for: .cropBox)
         guard let data = image.pngData() else { throw NoteError(message: "PDF 图像编码失败") }; return "data:image/png;base64," + data.base64EncodedString()
     }
@@ -217,3 +217,4 @@ final class NoteStore {
         let destination = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".xapnote"); try fm.zipItem(at: staging, to: destination, shouldKeepParent: false, compressionMethod: .deflate); return destination
     }
 }
+
