@@ -1,0 +1,59 @@
+name: Package tested iOS 0.1.2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/package-verified.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 137045919f2043a87be9cd5f0dc3366084bf52d9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify successful native tests for this exact source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build
+          curl --fail --location --retry 3 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' https://api.github.com/repos/aokid666/pdf-note-ios/actions/jobs/144444752383/logs --output build/verified-native-tests.log
+          python3 - <<'PY'
+          from pathlib import Path
+          log=Path('build/verified-native-tests.log').read_text()
+          assert 'Executed 7 tests, with 0 failures' in log
+          assert '** TEST SUCCEEDED **' in log
+          assert '** BUILD SUCCEEDED **' in log
+          print('Verified 7 native tests and device build for source 137045919f2043a87be9cd5f0dc3366084bf52d9')
+          PY
+      - name: Build and package tested source
+        run: |
+          brew install xcodegen
+          python3 prepare_pdf_engine.py
+          node --test Tests/*.test.mjs
+          python3 bundle.py
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project NoteLab.xcodeproj -scheme NoteLab
+          xcodebuild -project NoteLab.xcodeproj -scheme NoteLab -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p build/ipa/Payload
+          cp -R build/Build/Products/Release-iphoneos/NoteLab.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../NoteLab-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoteLab-unsigned-ipa
+          path: build/NoteLab-unsigned.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-build-evidence
+          path: |
+            build/verified-native-tests.log
+            qa/pdf-export
+          if-no-files-found: ignore
