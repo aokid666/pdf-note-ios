@@ -1,0 +1,35 @@
+name: iOS build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Build unsigned iOS app
+        run: bash build-ios.sh
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoteLab-unsigned-ipa
+          path: build/NoteLab-unsigned.ipa
+          if-no-files-found: error
+      - name: Preserve build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-diagnostics
+          path: |
+            build/Logs
+            build/NativeTests.xcresult
+          if-no-files-found: ignore
