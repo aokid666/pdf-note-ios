@@ -84,7 +84,7 @@ final class NoteLabTests: XCTestCase {
         }
         let script = #"""
             (async()=>{try{
-            const a=window.NoteApp;
+            const a=window.NoteApp;window.bridgeTrace={initial:JSON.stringify(a.active?.page),zoom:a.active?.zoom};
             const errors=[];a.toast=message=>errors.push(String(message));
             await a.native('render',{id:a.docs[0].id,page:0});
             a.active.fit();await new Promise(r=>setTimeout(r,150));
@@ -96,16 +96,16 @@ final class NoteLabTests: XCTestCase {
                 }
             };
             gesture('笔','pen',150);await new Promise(r=>setTimeout(r,60));
-            const inks=a.active.page.inks.length;
+            const inks=a.active.page.inks.length;await new Promise(r=>setTimeout(r,550));
             gesture('留白','touch',250);await new Promise(r=>setTimeout(r,60));
-            const gaps=a.active.page.gaps.length;
+            const gaps=a.active.page.gaps.length;window.bridgeTrace.after=JSON.stringify(a.active.page);window.bridgeTrace.zoom=a.active.zoom;window.bridgeTrace.rect=a.active.sheets.children[0].getBoundingClientRect().toJSON();
             await a.capture(a.active,{x:30,y:50,w:220,h:100,page:0});
             const group=a.clipboard;
             const asset=await a.native('asset',{id:group});
             await a.native('save',{docs:a.docs,groups:a.groups});
             const saved=await a.native('load');
             return {inks,gaps,groupType:typeof group,asset:asset.startsWith('data:image/png;base64,'),saved:saved.docs[0].pages[0].inks.length,errors};
-            }catch(e){return {fatal:String(e),stack:e.stack};}})().then(r=>window.bridgeResult=r);true
+            }catch(e){return {fatal:String(e),stack:e.stack,trace:window.bridgeTrace};}})().then(r=>window.bridgeResult=r);true
             """#
         _ = try await editor.web.evaluateJavaScript(script)
         var result: Any?

@@ -149,7 +149,7 @@ final class NoteStore {
     init(root location: URL? = nil) { root = location ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NoteLab"); try? fm.createDirectory(at: root, withIntermediateDirectories: true) }
     var database: URL { root.appendingPathComponent("workspace.json") }
     func json(_ url: URL) throws -> [String: Any] { try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:] }
-    func write(_ value: Any, _ url: URL) throws { try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true); try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: url, options: .atomic) }
+    func write(_ value: Any, _ url: URL) throws { try require(JSONSerialization.isValidJSONObject(value), "笔记包含无效坐标，已保留上次保存的数据"); try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true); try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: url, options: .atomic) }
     func document(_ id: String) throws -> URL { root.appendingPathComponent("documents").appendingPathComponent(try uuid(id)) }
     func image(_ id: String) throws -> URL { root.appendingPathComponent("region-links").appendingPathComponent(try uuid(id) + ".png") }
     func load() throws -> [String: Any] { fm.fileExists(atPath: database.path) ? try json(database) : ["docs": [], "groups": []] }
@@ -176,8 +176,13 @@ final class NoteStore {
         let transform = ref.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: bounds.size), rotate: 0, preserveAspectRatio: true)
         var result = [[String: Any]]()
         for i in 0..<min(page.numberOfCharacters, text.length) {
-            let r = page.characterBounds(at: i).applying(transform)
-            if r.isNull || r.isInfinite || r.width <= 0 || r.height <= 0 { continue }
+            var r = page.characterBounds(at: i).applying(transform)
+            if r.isNull || r.isInfinite || r.width <= 0 || r.height <= 0 {
+                let previous = result.last
+                let x = (previous?["x"] as? CGFloat ?? 0) + (previous?["w"] as? CGFloat ?? 0)
+                let y = previous?["y"] as? CGFloat ?? 0, h = previous?["h"] as? CGFloat ?? 10
+                r = CGRect(x: x, y: bounds.height-y-h, width: max(1,h/4), height: h)
+            }
             result.append(["text": text.substring(with: NSRange(location: i, length: 1)), "x": r.minX, "y": bounds.height-r.maxY, "w": r.width, "h": r.height])
         }
         return result
