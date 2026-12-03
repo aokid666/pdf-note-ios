@@ -86,6 +86,10 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
                 case "pageText": result = try store.pageText(args)
                 case "asset": result = try store.asset(args)
                 case "writeAsset": try store.writeAsset(args)
+                case "feedback":
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("ios-feedback-" + UUID().uuidString + ".json")
+                    try store.write(args, url)
+                    DispatchQueue.main.async { self.share(url); replyHandler(true, nil) }; return
                 case "exportBundle":
                     let url = try store.exportBundle(args)
                     DispatchQueue.main.async { self.share(url); replyHandler(true, nil) }; return

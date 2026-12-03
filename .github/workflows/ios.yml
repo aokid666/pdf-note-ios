@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -33,3 +33,4 @@ jobs:
             build/Logs
             build/NativeTests.xcresult
           if-no-files-found: ignore
+

@@ -64,6 +64,7 @@ final class NoteLabTests: XCTestCase {
             c.beginPage(); ("Selectable PDF text" as NSString).draw(at: CGPoint(x: 30, y: 80), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
         }
         let store = NoteStore(root: folder.appendingPathComponent("notes")); _ = try store.importFile(pdfURL)
+        XCTAssertThrowsError(try store.write(["coordinate": Double.nan], folder.appendingPathComponent("bad.json")))
         let importedDocs = try XCTUnwrap(try store.load()["docs"] as? [[String: Any]])
         let sourceID = try XCTUnwrap(importedDocs[0]["id"] as? String)
         let chars = try store.pageText(["id": sourceID, "page": 0])
@@ -85,7 +86,7 @@ final class NoteLabTests: XCTestCase {
         let script = #"""
             (async()=>{try{
             const a=window.NoteApp;window.bridgeTrace={initial:JSON.stringify(a.active?.page),zoom:a.active?.zoom};
-            const errors=[];a.toast=message=>errors.push(String(message));
+            const errors=[],messages=[];a.toast=message=>messages.push(String(message));window.addEventListener('error',e=>errors.push(e.message));
             await a.native('render',{id:a.docs[0].id,page:0});
             a.active.fit();await new Promise(r=>setTimeout(r,150));
             const gesture=(tool,type,y)=>{
@@ -104,7 +105,7 @@ final class NoteLabTests: XCTestCase {
             const asset=await a.native('asset',{id:group});
             await a.native('save',{docs:a.docs,groups:a.groups});
             const saved=await a.native('load');
-            return {inks,gaps,groupType:typeof group,asset:asset.startsWith('data:image/png;base64,'),saved:saved.docs[0].pages[0].inks.length,errors};
+            return {inks,gaps,groupType:typeof group,asset:asset.startsWith('data:image/png;base64,'),saved:saved.docs[0].pages[0].inks.length,errors:[...errors,...messages.filter(m=>/缺少|失败|无效|Error|不可用|不支持/.test(m))],trace:window.bridgeTrace};
             }catch(e){return {fatal:String(e),stack:e.stack,trace:window.bridgeTrace};}})().then(r=>window.bridgeResult=r);true
             """#
         _ = try await editor.web.evaluateJavaScript(script)
