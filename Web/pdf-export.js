@@ -55,7 +55,7 @@ function clippedSegment(a,b,r){
 
 export class VectorPDFExport {
  constructor(engine,state,native,options={}){
-  this.u=engine;this.docs=state.docs;this.groups=state.groups;this.links=new M.Links(this.docs,this.groups);this.native=native;this.options=options;this.sources=new Map();this.assets=new Map();this.fonts=new Map();this.glyphMaps=new Map();this.stats={pages:0,sourceStrips:0,glyphFiltered:true,rasterizedPages:0};
+  this.u=engine;this.docs=state.docs;this.groups=state.groups;this.links=new M.Links(this.docs,this.groups);this.native=native;this.options=options;this.sources=new Map();this.assets=new Map();this.fonts=new Map();this.glyphMaps=new Map();this.formsDoc=new engine.PDFDocument();this.placements=[];this.layerStates=[];this.markerPrefix='NoteLabSource.'+M.id()+'.';this.stats={pages:0,sourceStrips:0,glyphFiltered:true,rasterizedPages:0};
  }
  check(){if(this.options.cancelled?.())throw Error('已取消导出');}
  observe(text){
@@ -78,7 +78,7 @@ export class VectorPDFExport {
     for(let n=0;n<entries.length;n+=100){const chunk=entries.slice(n,n+100);lines.push(chunk.length+' beginbfchar');for(const [gid,text]of chunk)lines.push('<'+hex(gid)+'> <'+utf16(text)+'>');lines.push('endbfchar');}
     lines.push('endcmap','CMapName currentdict /CMap defineresource pop','end','end');const stream=doc.addStream(lines.join('\n')+'\n',{});font.put('ToUnicode',stream);stream.destroy();
    }finally{font.destroy();}});}finally{fonts.destroy();}
-   const forms=resources.get('XObject');try{if(forms.isDictionary())forms.forEach(form=>{try{const nested=form.get('Resources');try{if(nested.isDictionary())visit(nested);}finally{nested.destroy();}}finally{form.destroy();}});}finally{forms.destroy();}
+   const forms=resources.get('XObject');try{if(forms.isDictionary())forms.forEach(form=>{try{const original=form.get('NoteLabOriginal');const skip=original.asBoolean();original.destroy();if(skip)return;const nested=form.get('Resources');try{if(nested.isDictionary())visit(nested);}finally{nested.destroy();}}finally{form.destroy();}});}finally{forms.destroy();}
   };
   for(let n=0;n<doc.countPages();n++){const page=doc.findPage(n),resources=page.getInheritable('Resources');try{visit(resources);}finally{resources.destroy();page.destroy();}}
  }
@@ -99,18 +99,53 @@ export class VectorPDFExport {
  hiddenRaw(p){const result=[];for(const f of p.folds.filter(f=>f.closed))for(const s of M.parts(p,true)){if(s.kind!=='pdf')continue;const a=Math.max(f.start,s.canonical),b=Math.min(f.end,s.canonical+s.height);if(b>a)result.push([s.raw+a-s.canonical,s.raw+b-s.canonical]);}return result;}
  redact(page,boxes,text=true,graphics=true){if(!boxes.length)return;const annots=[];try{for(const box of boxes){if(!nonempty(box))continue;const a=page.createAnnotation('Redact');a.setRect(box);annots.push(a);}if(annots.length)page.applyRedactions(false,this.u.PDFPage.REDACT_IMAGE_PIXELS,graphics?this.u.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED:this.u.PDFPage.REDACT_LINE_ART_NONE,text?this.u.PDFPage.REDACT_TEXT_REMOVE:this.u.PDFPage.REDACT_TEXT_NONE);}finally{annots.forEach(a=>a.destroy());}}
  async pdfStrip(device,doc,index,p,part,visibleArea,matrix,unfolded){
-  this.check();const u=this.u,original=await this.source(doc.id),scratch=new u.PDFDocument();let page,proxy;
+  this.check();const u=this.u,original=await this.source(doc.id),scratch=new u.PDFDocument(),copy=scratch.newGraftMap();let page,transfer,resources,contents,stream,object;
   try{
-   scratch.graftPage(-1,original,index);page=scratch.loadPage(0);const b=page.getBounds(),sx=(b[2]-b[0])/p.w,sy=(b[3]-b[1])/p.h;
+   copy.graftPage(-1,original,index);
+   const originalOC=original.getTrailer().get('Root','OCProperties');if(originalOC.isDictionary()){const root=scratch.getTrailer().get('Root'),oc=copy.graftObject(originalOC);root.put('OCProperties',oc);oc.destroy();root.destroy();}originalOC.destroy();
+   page=scratch.loadPage(0);const b=page.getBounds(),sx=(b[2]-b[0])/p.w,sy=(b[3]-b[1])/p.h;
    if(!unfolded)this.redact(page,this.hiddenRaw(p).map(([a,z])=>[b[0],b[1]+a*sy,b[2],b[1]+z*sy]));
    const rawArea=[b[0]+(visibleArea[0]-p.left)*sx,b[1]+(part.raw+visibleArea[1]-part.y)*sy,b[0]+(visibleArea[2]-p.left)*sx,b[1]+(part.raw+visibleArea[3]-part.y)*sy];
-   // Remove outside image pixels in the isolated working page. Text outside the
-   // slice is removed by the glyph device, avoiding lost letters at A4 cuts.
+   // Redact only wholly outside characters. Keeping an intersecting glyph lets
+   // the two physical page fragments meet without losing the cut character.
+   const outside=[],text=page.toStructuredText('preserve-whitespace');
+   try{text.walk({onChar(c,origin,font,size,quad){const xs=[quad[0],quad[2],quad[4],quad[6]],ys=[quad[1],quad[3],quad[5],quad[7]],r=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];if(nonempty(r)&&!touches(r,rawArea)){const x=(r[0]+r[2])/2,y=(r[1]+r[3])/2;outside.push([x-.005,y-.005,x+.005,y+.005]);}}});}finally{text.destroy();}
+   this.redact(page,outside,true,false);
    this.redact(page,[[b[0],b[1],b[2],rawArea[1]],[b[0],rawArea[3],b[2],b[3]],[b[0],rawArea[1],rawArea[0],rawArea[3]],[rawArea[2],rawArea[1],b[2],rawArea[3]]],false,false);
-   const local=[1/sx,0,0,1/sy,p.left-b[0]/sx,part.y-part.raw-b[1]/sy],combined=u.Matrix.concat(local,matrix),outputClip=u.Rect.transform(visibleArea,matrix);
-   await this.clipped(device,visibleArea,matrix,async()=>{proxy=textClippingDevice(u,device,outputClip,text=>this.observe(text));page.run(proxy,combined);});
+   object=page.getObject();transfer=this.formsDoc.newGraftMap();const sourceResources=object.getInheritable('Resources');resources=transfer.graftObject(sourceResources);sourceResources.destroy();
+   contents=object.get('Contents');stream=new u.Buffer();
+   const append=entry=>{const bytes=entry.readStream();try{stream.writeBuffer(bytes);stream.write('\n');}finally{bytes.destroy();}};
+   if(contents.isArray())contents.forEach(entry=>{try{append(entry);}finally{entry.destroy();}});else if(contents.isStream())append(contents);
+   const transform=page.getTransform(),local=[1/sx,0,0,1/sy,p.left-b[0]/sx,part.y-part.raw-b[1]/sy],bbox=u.Rect.transform(rawArea,u.Matrix.invert(transform));
+   const form=this.formsDoc.addStream(stream,{Type:'XObject',Subtype:'Form',FormType:1,BBox:bbox,Matrix:u.Matrix.concat(transform,local),Resources:resources,NoteLabOriginal:true});
+   const group=object.get('Group');if(group.isDictionary()){const g=transfer.graftObject(group);form.put('Group',g);g.destroy();}group.destroy();
+   const oc=scratch.getTrailer().get('Root','OCProperties','OCGs');if(oc.isArray())oc.forEach((layer,n)=>{try{const g=transfer.graftObject(layer);g.put('NoteLabLayer',this.layerStates.length);this.layerStates.push({object:g,visible:scratch.isLayerVisible(n)});}finally{layer.destroy();}});oc.destroy();
+   const label=this.markerPrefix+this.placements.length;if(!this.fonts.has('Helvetica'))this.fonts.set('Helvetica',new u.Font('Helvetica'));const markerFont=this.fonts.get('Helvetica'),hex=Array.from(label,c=>markerFont.encodeCharacter(c).toString(16).padStart(4,'0')).join('').toUpperCase();this.placements.push({label,hex,object:form,matrix});
+   await this.clipped(device,visibleArea,matrix,async()=>{const out=u.Rect.transform(visibleArea,matrix),tiny=[out[0]+.0002,out[1]+.0002,out[0]+.0012,out[1]+.0012];this.fill(device,tiny,I);const marker=new u.Text();try{marker.showString(markerFont,[.001,0,0,-.001,out[0]+.0002,out[1]+.0002],label);device.fillText(marker,I,u.ColorSpace.DeviceRGB,[0,0,0],1);}finally{marker.destroy();}this.fill(device,tiny,I);});
    this.stats.sourceStrips++;
-  }finally{proxy?.close();proxy?.destroy();page?.destroy();scratch.destroy();}
+  }finally{object?.destroy();stream?.destroy();contents?.destroy();resources?.destroy();transfer?.destroy();page?.destroy();copy.destroy();scratch.destroy();}
+ }
+ installSources(doc){
+  const map=doc.newGraftMap(),records=new Map(this.placements.map((p,n)=>[p.hex,{...p,index:n,hits:0}])),number=n=>Math.abs(n)<1e-9?'0':n.toFixed(9).replace(/\.?0+$/,'');
+  const setDictionary=(object,key)=>{let value=object.get(key);if(!value.isDictionary()){value.destroy();value=doc.newDictionary();object.put(key,value);}return value;};
+  const visit=(resources,contents)=>{
+   const rewrite=entry=>{
+    if(!entry.isStream())return;const buffer=entry.readStream();let content;try{content=buffer.asString();}finally{buffer.destroy();}
+    content=content.replace(/BT[\s\S]*?ET/g,block=>{
+     const hex=[...block.matchAll(/<([0-9A-Fa-f]+)>/g)].map(m=>m[1]).join('').toUpperCase(),record=records.get(hex);if(!record)return block;
+     const xobjects=setDictionary(resources,'XObject'),states=setDictionary(resources,'ExtGState'),form=map.graftObject(record.object),state=doc.addObject({Type:'ExtGState',ca:1,CA:1,BM:'Normal',SMask:'None'}),id='NLSource'+record.index,gstate='NLReset'+record.index;
+     xobjects.put(id,form);states.put(gstate,state);form.destroy();state.destroy();states.destroy();xobjects.destroy();record.hits++;
+     return 'q /'+gstate+' gs 0 g 0 G 1 w 0 J 0 j 10 M [] 0 d '+record.matrix.map(number).join(' ')+' cm /'+id+' Do Q';
+    });entry.writeStream(content);
+   };
+   if(contents.isArray())contents.forEach(e=>{try{rewrite(e);}finally{e.destroy();}});else rewrite(contents);
+   const xobjects=resources.get('XObject');try{if(xobjects.isDictionary())xobjects.forEach(form=>{try{const original=form.get('NoteLabOriginal'),skip=original.asBoolean();original.destroy();if(skip)return;const sub=form.get('Resources');try{if(sub.isDictionary())visit(sub,form);}finally{sub.destroy();}}finally{form.destroy();}});}finally{xobjects.destroy();}
+  };
+  try{
+   for(let n=0;n<doc.countPages();n++){const page=doc.findPage(n),resources=page.getInheritable('Resources'),contents=page.get('Contents');try{visit(resources,contents);}finally{contents.destroy();resources.destroy();page.destroy();}}
+   for(const r of records.values())if(r.hits!==1)throw Error('源 PDF 内容的导出定位标记不完整');
+   const root=doc.getTrailer().get('Root');try{if(!this.layerStates.length)root.delete('OCProperties');else{const all=doc.newArray(),on=doc.newArray(),off=doc.newArray();for(const layer of this.layerStates){const g=map.graftObject(layer.object);all.push(g);(layer.visible?on:off).push(g);g.destroy();}root.put('OCProperties',{OCGs:all,D:{BaseState:'ON',ON:on,OFF:off,Order:all}});all.destroy();on.destroy();off.destroy();}}finally{root.destroy();}
+  }finally{map.destroy();}
  }
  ink(device,ink,area,matrix){
   const pts=ink.points;if(!pts.length)return;
@@ -164,8 +199,8 @@ export class VectorPDFExport {
     try{this.fill(device,[0,0,w,h],I);const slices=flow?flow.slices.filter(s=>s.sheet===n):[{page:n,from:0,to:h,factor:1,y:0}];for(const s of slices){const matrix=[s.factor,0,0,s.factor,0,s.y-s.from*s.factor];await this.page(device,doc,s.page,matrix,[0,s.from,doc.pages[s.page].w+doc.pages[s.page].left+doc.pages[s.page].right,s.to]);await tick();}}finally{writer.endPage();device.destroy();}
     this.stats.pages++;this.options.progress?.(n-first+1,last-first);await tick();
    }
-   writer.close();closed=true;finalDoc=new u.PDFDocument(buffer);this.repairUnicode(finalDoc);finalDoc.subsetFonts();finalBuffer=finalDoc.saveToBuffer('garbage=deduplicate,compress');return {bytes:finalBuffer.asUint8Array().slice(),stats:this.stats};
-  }finally{if(!closed){try{writer.close();}catch{}}finalBuffer?.destroy();finalDoc?.destroy();writer.destroy();buffer.destroy();for(const d of this.sources.values())d.destroy();for(const a of this.assets.values())a.destroy();for(const f of this.fonts.values())f.destroy();u.emptyStore();}
+   writer.close();closed=true;finalDoc=new u.PDFDocument(buffer);this.installSources(finalDoc);this.repairUnicode(finalDoc);finalDoc.subsetFonts();finalBuffer=finalDoc.saveToBuffer('garbage=deduplicate,compress');return {bytes:finalBuffer.asUint8Array().slice(),stats:this.stats};
+  }finally{if(!closed){try{writer.close();}catch{}}finalBuffer?.destroy();finalDoc?.destroy();writer.destroy();buffer.destroy();for(const d of this.sources.values())d.destroy();for(const a of this.assets.values())a.destroy();for(const f of this.fonts.values())f.destroy();for(const p of this.placements)p.object.destroy();for(const l of this.layerStates)l.object.destroy();this.formsDoc.destroy();u.emptyStore();}
  }
 }
 
