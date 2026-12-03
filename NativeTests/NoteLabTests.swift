@@ -55,6 +55,54 @@ final class NoteLabTests: XCTestCase {
         XCTAssertNotEqual(newGroup["source"] as? String, sourceID)
         XCTAssertTrue(all.contains { $0["id"] as? String == newGroup["source"] as? String })
     }
+    @MainActor func testRealBridgeEditingAndAssets() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pdfURL = folder.appendingPathComponent("input.pdf")
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842)).writePDF(to: pdfURL) { c in
+            c.beginPage(); ("Selectable PDF text" as NSString).draw(at: CGPoint(x: 30, y: 80), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+        }
+        let store = NoteStore(root: folder.appendingPathComponent("notes")); _ = try store.importFile(pdfURL)
+        let editor = EditorController(store: store), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        window.rootViewController = editor; window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            if (try? await editor.web.evaluateJavaScript("window.NoteApp?.ready === true")) as? Bool == true { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let result = try await editor.web.callAsyncJavaScript(#"""
+            const a=window.NoteApp;
+            const errors=[];a.toast=message=>errors.push(String(message));
+            await a.native('render',{id:a.docs[0].id,page:0});
+            a.active.fit();await new Promise(r=>setTimeout(r,150));
+            const gesture=(tool,type,y)=>{
+                a.setTool(tool);const p=a.active,n=p.sheets.children[0],r=n.getBoundingClientRect(),z=p.zoom;
+                for(const [event,x,dy] of [['pointerdown',80,0],['pointermove',120,40],['pointerup',120,40]]){
+                    const px=r.left+x*z,py=r.top+(y+dy)*z;
+                    document.elementFromPoint(px,py).dispatchEvent(new PointerEvent(event,{bubbles:true,cancelable:true,pointerId:1,pointerType:type,clientX:px,clientY:py,buttons:event==='pointerup'?0:1,pressure:.7}));
+                }
+            };
+            gesture('笔','pen',150);await new Promise(r=>setTimeout(r,60));
+            const inks=a.active.page.inks.length;
+            gesture('留白','touch',250);await new Promise(r=>setTimeout(r,60));
+            const gaps=a.active.page.gaps.length;
+            await a.capture(a.active,{x:30,y:50,w:220,h:100,page:0});
+            const group=a.clipboard;
+            const asset=await a.native('asset',{id:group});
+            await a.native('save',{docs:a.docs,groups:a.groups});
+            const saved=await a.native('load');
+            return {inks,gaps,groupType:typeof group,asset:asset.startsWith('data:image/png;base64,'),saved:saved.docs[0].pages[0].inks.length,errors};
+            """#, arguments: [:], in: nil, contentWorld: .page)
+        let info = try XCTUnwrap(result as? [String: Any]); print("REAL_BRIDGE_RESULT",info)
+        XCTAssertEqual(info["inks"] as? Int, 1)
+        XCTAssertEqual(info["gaps"] as? Int, 1)
+        XCTAssertEqual(info["groupType"] as? String, "string")
+        XCTAssertEqual(info["asset"] as? Bool, true)
+        XCTAssertEqual(info["saved"] as? Int, 1)
+        XCTAssertEqual(info["errors"] as? [String], [])
+    }
     @MainActor func testBundledEditorLoads() async throws {
         let editor = EditorController(); _ = editor.view
         let deadline = Date().addingTimeInterval(10)

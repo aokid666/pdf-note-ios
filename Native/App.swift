@@ -24,7 +24,9 @@ func uuid(_ value: String) throws -> String { try require(UUID(uuidString: value
 
 final class EditorController: UIViewController, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate, WKNavigationDelegate {
     var web: WKWebView!
-    let store = NoteStore()
+    let store: NoteStore
+    init(store: NoteStore = NoteStore()) { self.store = store; super.init(nibName: nil, bundle: nil) }
+    required init?(coder: NSCoder) { fatalError("Use init(store:)") }
     private var pickerReply: ((Any?, String?) -> Void)?
     private var pendingURL: URL?
     private let worker = DispatchQueue(label: "io.pdfnotelab.ios.files", qos: .userInitiated)
@@ -34,6 +36,7 @@ final class EditorController: UIViewController, WKScriptMessageHandlerWithReply,
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "native")
         web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self; web.scrollView.isScrollEnabled = false
+        web.scrollView.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         view = web
         guard let folder = Bundle.main.url(forResource: "Web", withExtension: nil) else { fatalError("Missing bundled editor") }
         web.loadFileURL(folder.appendingPathComponent("index.html"), allowingReadAccessTo: folder)
