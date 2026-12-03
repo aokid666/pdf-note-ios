@@ -86,7 +86,7 @@ final class NoteLabTests: XCTestCase {
         let script = #"""
             (async()=>{try{
             const a=window.NoteApp;window.bridgeTrace={initial:JSON.stringify(a.active?.page),zoom:a.active?.zoom};
-            const errors=[],messages=[];a.toast=message=>messages.push(String(message));window.addEventListener('error',e=>errors.push(e.message));
+            if(a.active.page.inks===a.active.page.gaps||a.active.page.inks===a.active.page.excerpts)throw Error('Aliased native arrays');const errors=[],messages=[];a.toast=message=>messages.push(String(message));window.addEventListener('error',e=>errors.push(e.message));
             await a.native('render',{id:a.docs[0].id,page:0});
             a.active.fit();await new Promise(r=>setTimeout(r,150));
             const gesture=(tool,type,y)=>{
